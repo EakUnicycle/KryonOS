@@ -1,0 +1,4 @@
+{
+  "title": "What is KryonOS?",
+  "content": "KryonOS v4.0.0 is a lightweight, high-speed operating system for ESP32-S3 handhelds (including LilyGO T-Deck Plus) and touchscreen boards.\n\nKey Highlights:\n- AndroidGrid Home: Smooth page-swiping launcher with 64x64 icons.\n- Dual App Runtime: Runs both JavaScript (.js) and WebAssembly (.wasm / .aot via WAMR) apps.\n- Built-in System Apps: App Store, App Installer, KryonCloud, Web Browser, Help, WebServer, and Settings.\n- Engines: Hardware-accelerated Kryon3D graphics and KryonEMU (Game Boy & J2ME)."
+}

@@ -1,0 +1,4 @@
+{
+  "title": "KryonBeam Messaging",
+  "content": "Send and receive messages across KryonCloud nodes in KryonCloud -> Beam:\n\n- Direct & #public: Switch between Direct Inbox and #public Stream using the pills at the top.\n- Chat Bubbles: Received messages appear on the left and sent messages on the right. Tap any received bubble to set that sender as your reply target.\n- Easy Compose: Use the bottom bar (To, Message, Send) to message any @handle or broadcast to #public."
+}

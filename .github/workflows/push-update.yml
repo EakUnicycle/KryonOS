@@ -1,0 +1,292 @@
+name: Push KryonOS OTA Update Manifest
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_board:
+        description: 'Target Scope ("all" updates global release + all boards, or pick a single board)'
+        required: true
+        type: choice
+        default: 'all'
+        options:
+          - 'all'
+          - 'lilygo-t-deck'
+          - 'esp32-s3-devkitc-1-n16r8'
+          - 'm5stack-cardputer'
+          - 'lilygo-t-hmi'
+
+      update_type:
+        description: 'Update Type'
+        required: true
+        type: choice
+        default: 'patch'
+        options:
+          - 'major'
+          - 'minor'
+          - 'patch'
+          - 'security'
+
+      changelog:
+        description: 'Changelog (Leave as "auto" to extract from Release Title after "-" or "—", or type custom bullets separated by \n)'
+        required: true
+        type: string
+        default: 'auto'
+
+      version_override:
+        description: 'Version (Leave as "auto" to read KRYONOS_VERSION from platformio.ini)'
+        required: true
+        type: string
+        default: 'auto'
+
+      api_level_override:
+        description: 'API Level (Leave as "auto" to read KRYONOS_API_LEVEL from platformio.ini)'
+        required: true
+        type: string
+        default: 'auto'
+
+      release_tag:
+        description: 'Source Release Tag for Binaries (Leave as "latest" to auto-pick newest release)'
+        required: true
+        type: string
+        default: 'latest'
+
+      unsupported_ota_guide:
+        description: 'Guide message for boards with OTA disabled (supports_ota: false)'
+        required: true
+        type: string
+        default: 'Flash via Web Flasher:\nkryonos.harislab.tech/flasher'
+
+      ota_t_deck:
+        description: '[OTA Toggle] Enable OTA for lilygo-t-deck?'
+        required: true
+        type: boolean
+        default: true
+
+      ota_s3_devkit:
+        description: '[OTA Toggle] Enable OTA for esp32-s3-devkitc-1-n16r8?'
+        required: true
+        type: boolean
+        default: true
+
+      ota_cardputer:
+        description: '[OTA Toggle] Enable OTA for m5stack-cardputer?'
+        required: true
+        type: boolean
+        default: true
+
+      ota_t_hmi:
+        description: '[OTA Toggle] Enable OTA for lilygo-t-hmi?'
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  update-ota-manifest:
+    name: Update OTA Manifest (${{ inputs.target_board }})
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Fetch Release Binaries & Update Manifest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TARGET_BOARD: ${{ inputs.target_board }}
+          UPDATE_TYPE: ${{ inputs.update_type }}
+          CHANGELOG_RAW: ${{ inputs.changelog }}
+          VERSION_IN: ${{ inputs.version_override }}
+          API_LEVEL_IN: ${{ inputs.api_level_override }}
+          RELEASE_TAG_IN: ${{ inputs.release_tag }}
+          UNSUPPORTED_GUIDE: ${{ inputs.unsupported_ota_guide }}
+          OTA_TDECK: ${{ inputs.ota_t_deck }}
+          OTA_S3: ${{ inputs.ota_s3_devkit }}
+          OTA_CARDPUTER: ${{ inputs.ota_cardputer }}
+          OTA_THMI: ${{ inputs.ota_t_hmi }}
+        run: |
+          set -euo pipefail
+
+          # 1. Resolve Release Tag & Title (Published or Draft)
+          if [ "$RELEASE_TAG_IN" = "latest" ]; then
+            export TAG=$(gh api "repos/${REPO}/releases" --jq '.[0].tag_name // empty')
+            export RELEASE_TITLE=$(gh api "repos/${REPO}/releases" --jq '.[0].name // empty')
+            if [ -z "$TAG" ]; then
+              echo "::error title=No Releases Found::No GitHub release found in ${REPO}. Run the release workflow first."
+              exit 1
+            fi
+          else
+            export TAG="$RELEASE_TAG_IN"
+            export RELEASE_TITLE=$(gh api "repos/${REPO}/releases" --jq ".[] | select(.tag_name == \"${TAG}\") | .name" | head -n 1 || true)
+          fi
+
+          echo "Using Release Tag: $TAG"
+          echo "Using Release Title: $RELEASE_TITLE"
+
+          # 2. Download *-firmware-0x10000.bin assets from the release to compute size & MD5
+          mkdir -p release_bins
+          gh release download "$TAG" --pattern "*-firmware-0x10000.bin" --dir release_bins --clobber
+
+          # 3. Parse platformio.ini, compute MD5/Size, and update updates/esp32/v2/update.json
+          python3 - << 'EOF'
+          import os, re, json, hashlib
+          from pathlib import Path
+
+          repo = os.environ["REPO"]
+          target_board = os.environ["TARGET_BOARD"]
+          update_type = os.environ["UPDATE_TYPE"]
+          changelog_raw = os.environ["CHANGELOG_RAW"].strip()
+          version_in = os.environ["VERSION_IN"].strip()
+          api_in = os.environ["API_LEVEL_IN"].strip()
+          tag = os.environ["TAG"].strip()
+          release_title = os.environ.get("RELEASE_TITLE", "").strip()
+          guide_raw = os.environ["UNSUPPORTED_GUIDE"].strip()
+
+          # Normalize guide newlines
+          guide_text = guide_raw.replace("\\n", "\n").replace(" | ", "\n")
+
+          # Auto-extract Changelog from Release Title after '-', '–', or '—' if set to 'auto'
+          if changelog_raw.lower() == "auto" or not changelog_raw:
+              parts = re.split(r'\s*[-–—]\s*', release_title, maxsplit=1)
+              if len(parts) > 1 and parts[1].strip():
+                  extracted = parts[1].strip().replace("\\n", "\n").replace(" | ", "\n")
+                  lines = [
+                      line.strip() if line.strip().startswith("-") else f"- {line.strip()}"
+                      for line in extracted.split("\n") if line.strip()
+                  ]
+                  changelog = "\n".join(lines)
+              else:
+                  changelog = f"- {release_title}" if release_title else f"- KryonOS {tag} Update"
+          else:
+              changelog = changelog_raw.replace("\\n", "\n").replace(" | ", "\n")
+
+          # Auto-extract KRYONOS_VERSION and KRYONOS_API_LEVEL from platformio.ini
+          pio_text = Path("platformio.ini").read_text(encoding="utf-8") if Path("platformio.ini").exists() else ""
+
+          ver_match = re.search(r'KRYONOS_VERSION=\\?"?([0-9]+\.[0-9]+\.[0-9]+[^"\\\s]*)', pio_text)
+          detected_version = ver_match.group(1) if ver_match else tag.lstrip('v')
+
+          api_match = re.search(r'KRYONOS_API_LEVEL=([0-9]+)', pio_text)
+          detected_api = int(api_match.group(1)) if api_match else 2
+
+          final_version = detected_version if version_in.lower() == "auto" or not version_in else version_in.lstrip('v')
+          final_api = detected_api if api_in.lower() == "auto" or not api_in else int(api_in)
+
+          print(f"Resolved Version: {final_version} | API Level: {final_api}")
+          print(f"Resolved Changelog:\n{changelog}")
+
+          ota_flags = {
+              "lilygo-t-deck": os.environ["OTA_TDECK"].lower() == "true",
+              "esp32-s3-devkitc-1-n16r8": os.environ["OTA_S3"].lower() == "true",
+              "m5stack-cardputer": os.environ["OTA_CARDPUTER"].lower() == "true",
+              "lilygo-t-hmi": os.environ["OTA_THMI"].lower() == "true",
+          }
+
+          manifest_path = Path("updates/esp32/v2/update.json")
+          manifest_path.parent.mkdir(parents=True, exist_ok=True)
+
+          if manifest_path.exists():
+              try:
+                  data = json.loads(manifest_path.read_text(encoding="utf-8"))
+              except Exception:
+                  data = {}
+          else:
+              data = {}
+
+          if "release" not in data:
+              data["release"] = {
+                  "version": final_version,
+                  "api_version": final_api,
+                  "type": update_type,
+                  "changelog": changelog
+              }
+
+          if "boards" not in data:
+              data["boards"] = {}
+
+          # Update global release object when target_board == 'all'
+          if target_board == "all":
+              data["release"]["version"] = final_version
+              data["release"]["api_version"] = final_api
+              data["release"]["type"] = update_type
+              data["release"]["changelog"] = changelog
+
+          all_boards = [
+              "lilygo-t-deck",
+              "esp32-s3-devkitc-1-n16r8",
+              "m5stack-cardputer",
+              "lilygo-t-hmi"
+          ]
+
+          boards_to_process = all_boards if target_board == "all" else [target_board]
+
+          for b in boards_to_process:
+              board_entry = data["boards"].get(b, {})
+              supports_ota = ota_flags[b]
+
+              # Locate compiled firmware binary from release_bins
+              bin_file = Path(f"release_bins/KryonOS-{tag}-{b}-firmware-0x10000.bin")
+              if not bin_file.exists():
+                  matches = list(Path("release_bins").glob(f"*{b}*-firmware-0x10000.bin"))
+                  bin_file = matches[0] if matches else None
+
+              # Always replace version, type, and changelog for every processed board (both 'all' and single board)
+              board_entry["version"] = final_version
+              board_entry["type"] = update_type
+              board_entry["changelog"] = changelog
+              board_entry["supports_ota"] = supports_ota
+
+              if not supports_ota:
+                  board_entry["guide"] = guide_text
+                  board_entry.pop("firmware_url", None)
+                  board_entry.pop("firmware_size", None)
+                  board_entry.pop("firmware_md5", None)
+              else:
+                  board_entry.pop("guide", None)
+                  if bin_file and bin_file.exists():
+                      raw_bytes = bin_file.read_bytes()
+                      f_size = len(raw_bytes)
+                      f_md5 = hashlib.md5(raw_bytes).hexdigest()
+                      f_url = f"https://github.com/{repo}/releases/download/{tag}/{bin_file.name}"
+
+                      board_entry["firmware_url"] = f_url
+                      board_entry["firmware_size"] = f_size
+                      board_entry["firmware_md5"] = f_md5
+                  else:
+                      print(f"::warning::Binary for {b} not found in release {tag}")
+
+              data["boards"][b] = board_entry
+
+          manifest_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+          print("Successfully updated updates/esp32/v2/update.json")
+          EOF
+
+          rm -rf release_bins
+
+      - name: Commit & Push Updated Manifest
+        shell: bash
+        env:
+          TARGET_BOARD: ${{ inputs.target_board }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add updates/esp32/v2/update.json
+          if git diff --staged --quiet; then
+            echo "No changes detected in updates/esp32/v2/update.json."
+          else
+            git commit -m "chore(ota): update OTA manifest for ${TARGET_BOARD}"
+            git push
+          fi

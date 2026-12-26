@@ -1,0 +1,100 @@
+name: Build KryonOS (ES3C28P)
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'src/**'
+      - 'platformio.ini'
+      - '.github/workflows/build-es3c28p.yml'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'platformio.ini'
+      - '.github/workflows/build-es3c28p.yml'
+  workflow_dispatch:
+
+jobs:
+  build-es3c28p:
+    name: pio run -e es3c28p
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Cache PlatformIO and libraries
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            .pio/libdeps
+          key: ${{ runner.os }}-pio-es3c28p-${{ hashFiles('platformio.ini') }}
+          restore-keys: |
+            ${{ runner.os }}-pio-es3c28p-
+
+      - name: Install PlatformIO Core
+        run: |
+          python -m pip install --upgrade pip
+          pip install --upgrade platformio
+
+      - name: Build firmware
+        run: pio run -e es3c28p
+
+      - name: Collect flash binaries
+        run: |
+          set -e
+          mkdir -p artifact
+
+          cp .pio/build/es3c28p/firmware.bin artifact/firmware.bin
+          cp .pio/build/es3c28p/bootloader.bin artifact/bootloader.bin
+          cp .pio/build/es3c28p/partitions.bin artifact/partitions.bin
+
+          BOOT_APP0=$(find "$HOME/.platformio/packages/framework-arduinoespressif32" -name boot_app0.bin -print -quit)
+          if [ -z "$BOOT_APP0" ]; then
+            echo "boot_app0.bin not found in framework-arduinoespressif32" >&2
+            exit 1
+          fi
+          echo "boot_app0.bin: $BOOT_APP0"
+          cp "$BOOT_APP0" artifact/boot_app0.bin
+
+          {
+            echo "KryonOS - ES3C28P flash package (ESP32-S3 N16R8, 16MB flash, 8MB octal PSRAM)"
+            echo "==============================================================="
+            echo ""
+            echo "Files in this folder:"
+            echo "  bootloader.bin  -> offset 0x0"
+            echo "  partitions.bin  -> offset 0x8000"
+            echo "  boot_app0.bin   -> offset 0xe000"
+            echo "  firmware.bin    -> offset 0x10000"
+            echo ""
+            echo "Flash command (esptool.py, ESP32-S3):"
+            echo "  esptool.py --chip esp32s3 --baud 921600 \\"
+            echo "    --before default_reset --after hard_reset write_flash -z \\"
+            echo "    --flash_mode qio --flash_freq 80m --flash_size 16MB \\"
+            echo "    0x0      bootloader.bin \\"
+            echo "    0x8000   partitions.bin \\"
+            echo "    0xe000   boot_app0.bin \\"
+            echo "    0x10000  firmware.bin"
+            echo ""
+            echo "Notes:"
+            echo "  - Hold BOOT and tap RESET to enter download mode if the port is missing."
+            echo "  - Use a USB data cable. USB CDC on boot is enabled, so the log is on the USB port."
+            echo "  - Flash mode qio with octal PSRAM (qio_opi). Always pass --flash_size 16MB."
+            echo "  - Erase the chip first only if the partition table changed:"
+            echo "      esptool.py --chip esp32s3 erase_flash"
+          } > artifact/README_FLASH.txt
+
+          ls -l artifact
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kryonos-es3c28p-bins
+          path: artifact/*
+          if-no-files-found: error

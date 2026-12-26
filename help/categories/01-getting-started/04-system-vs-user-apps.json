@@ -1,0 +1,4 @@
+{
+  "title": "System Apps vs User Apps",
+  "content": "KryonOS separates core built-in System Apps from User Apps:\n\n- Built-in System Apps (7 core apps): App Store, App Installer, KryonCloud, Web Browser (WAMR), Help, WebServer, and Settings. They work out-of-the-box without an SD card.\n- User Apps: Installed onto LittleFS or SD Card via App Store or App Installer. User apps can be written in JavaScript (main.js) or WebAssembly (main.wasm / main.aot) and run inside isolated per-app sandboxes."
+}

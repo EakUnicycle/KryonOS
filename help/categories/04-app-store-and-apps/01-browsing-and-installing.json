@@ -1,0 +1,4 @@
+{
+  "title": "Browsing & Installing Apps",
+  "content": "Kryon Store lets you browse, install, and update both WAMR (.wasm/.aot) and JS apps:\n\n- Filter Pills: Switch between All, WAMR, and JS runtimes or browse by category.\n- Tabs: Use [Explore] for new apps, [Updates (N)] to update installed apps (including Update All), and [My] to manage installed apps.\n- Smart Storage: Before installing or updating, App Store checks free space on your target drive (LittleFS or SD). If LittleFS is full and an SD card is inserted, it offers to install onto SD automatically."
+}
