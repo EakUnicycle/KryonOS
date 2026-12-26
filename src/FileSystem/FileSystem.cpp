@@ -3,6 +3,12 @@
 #include <mbedtls/md5.h>
 #include <vector>
 
+#if defined(BOARD_ES3C28P)
+#include <SD_MMC.h>
+#undef SD
+#define SD SD_MMC
+#endif
+
 static SPIClass *sdSPI = nullptr;
 static bool sdMounted = false;
 static SemaphoreHandle_t s_fs_mutex = nullptr;
@@ -124,7 +130,7 @@ bool FileSystem::init() {
     // NOTE: key this off the *chip*, never off ARDUINO_USB_CDC_ON_BOOT. The Arduino core always
     // defines that macro -- as 0 when USB CDC is off (cores/esp32/HardwareSerial.h) -- so testing it
     // with a bare defined() compiles the ESP32-S3 pin map into classic-ESP32 builds.
-#if defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(TARGET_T_DECK)
+#elif defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(TARGET_T_DECK)
     pinMode(42, OUTPUT);
     digitalWrite(42, HIGH);    // De-select SD card CS during startup
     pinMode(39, INPUT_PULLUP); // Enable internal pull-up on MISO/DO for reliable card response
