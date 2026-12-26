@@ -130,6 +130,8 @@ bool FileSystem::init() {
     // NOTE: key this off the *chip*, never off ARDUINO_USB_CDC_ON_BOOT. The Arduino core always
     // defines that macro -- as 0 when USB CDC is off (cores/esp32/HardwareSerial.h) -- so testing it
     // with a bare defined() compiles the ESP32-S3 pin map into classic-ESP32 builds.
+    #if defined(BOARD_ES3C28P)
+    sdMounted = (initSD() != nullptr);
 #elif defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(TARGET_T_DECK)
     pinMode(42, OUTPUT);
     digitalWrite(42, HIGH);    // De-select SD card CS during startup
@@ -792,7 +794,10 @@ String FileSystem::getFileMD5(const char* path) {
 }
 
 bool FileSystem::mountSD() {
-#if defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(TARGET_T_DECK)
+#if defined(BOARD_ES3C28P)
+    sdMounted = (initSD() != nullptr);
+#elif defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(TARGET_T_DECK)
+
     pinMode(42, OUTPUT);
     digitalWrite(42, HIGH);
     pinMode(39, INPUT_PULLUP);
