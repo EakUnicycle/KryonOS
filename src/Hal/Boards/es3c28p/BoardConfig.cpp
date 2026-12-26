@@ -3,15 +3,20 @@
 #include "../Board.h"
 #include "BoardConfig.h"
 #include <SD_MMC.h>
-#include "Touch/TouchDriver.h"
+#include "../../Touch/TouchDriver.h"
 
 // Globally accessible TFT_eSPI driver instance
 TFT_eSPI tft = TFT_eSPI();
 
-// --- Board Input Capabilities ---
+// --- Board Capabilities ---
 bool hasTouch(void) { return true; }
 bool hasKeyboard(void) { return false; }
 bool hasBattery(void) { return true; }
+bool hasTrackball(void) { return false; }
+bool hasSpeaker(void) { return true; }
+bool hasGPS(void) { return false; }
+const char* getBoardModelName(void) { return "ES3C28P"; }
+void setGpsHardwareConfirmed(bool present) { (void)present; }
 
 // --- Direct Touch Read Interface (delegated to TouchDriver FT6336G) ---
 
@@ -79,11 +84,11 @@ void initHardware(void) {
 #endif
 
     // Disable speaker amplifier by default (IO1: LOW = enable, HIGH = disable)
-    pinMode(1, OUTPUT);
-    digitalWrite(1, HIGH);
+    pinMode(ES3C28P_SPK_EN, OUTPUT);
+    digitalWrite(ES3C28P_SPK_EN, HIGH);
 
     // Battery ADC input (IO9)
-    pinMode(9, INPUT);
+    pinMode(ES3C28P_BAT_ADC, INPUT);
 
     Serial.println("[Board ES3C28P] Hardware initialized.");
 }
@@ -109,7 +114,9 @@ fs::FS* initSD(void) {
     }
 
     Serial.println("[Board ES3C28P] Initializing microSD (SDIO)...");
-    if (!SD_MMC.setPins(38, 40, 39, 41, 48, 47)) {
+    if (!SD_MMC.setPins(ES3C28P_SD_CLK, ES3C28P_SD_CMD,
+                        ES3C28P_SD_D0, ES3C28P_SD_D1,
+                        ES3C28P_SD_D2, ES3C28P_SD_D3)) {
         Serial.println("[Board ES3C28P] Failed to assign SDIO pins.");
         return nullptr;
     }
@@ -151,7 +158,7 @@ bool isSDMounted(void) {
     return SD_MMC.cardType() != CARD_NONE;
 }
 
-// --- Keyboard Dummies & Battery ADC (IO9) ---
+// --- Keyboard & Trackball Dummies ---
 
 BoardKey getKeyInput(void) { return BOARD_KEY_NONE; }
 void updateModifiers(BoardKey) {}
@@ -159,9 +166,31 @@ void clearModifiers(void) {}
 char keyToChar(BoardKey) { return '\0'; }
 bool isShiftActive(void) { return false; }
 bool isFnActive(void) { return false; }
+void clearKeyboardBuffer(void) {}
+bool hasKeyInput(void) { return false; }
+
+TrackballState getTrackballState(void) {
+    TrackballState s = {};
+    return s;
+}
+void getTrackballDelta(int16_t* dx, int16_t* dy) {
+    if (dx) *dx = 0;
+    if (dy) *dy = 0;
+}
+bool isTrackballPressed(void) { return false; }
+bool isTrackballClicked(void) { return false; }
+void resetTrackball(void) {}
+void getTrackballRawCounts(uint8_t* up, uint8_t* down, uint8_t* left, uint8_t* right) {
+    if (up) *up = 0;
+    if (down) *down = 0;
+    if (left) *left = 0;
+    if (right) *right = 0;
+}
+
+// --- Battery ADC (IO9) ---
 
 float getBatteryVoltage(void) {
-    uint32_t mv = analogReadMilliVolts(9);
+    uint32_t mv = analogReadMilliVolts(ES3C28P_BAT_ADC);
     return (mv * 2.0f) / 1000.0f; // Assumes 1:2 voltage divider
 }
 
