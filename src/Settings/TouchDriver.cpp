@@ -1,6 +1,53 @@
 #include "TouchDriver.h"
 #include "../Hal/Boards/Board.h"
 
+#if defined(BOARD_ES3C28P)
+#include <Wire.h>
+#ifndef TP_I2C_SDA
+#define TP_I2C_SDA 16
+#endif
+#ifndef TP_I2C_SCL
+#define TP_I2C_SCL 15
+#endif
+#ifndef TP_RST
+#define TP_RST 18
+#endif
+#ifndef TP_INT
+#define TP_INT 17
+#endif
+#ifndef TP_I2C_ADDR
+#define TP_I2C_ADDR 0x38
+#endif
+
+static bool ft6336ReadPoint(uint16_t *rawX, uint16_t *rawY) {
+#if (TP_INT >= 0)
+    if (digitalRead(TP_INT) == HIGH) {
+        return false; // Active LOW when touched
+    }
+#endif
+    Wire.beginTransmission(TP_I2C_ADDR);
+    Wire.write(0x02); // TD_STATUS (number of touch points)
+    if (Wire.endTransmission(false) != 0) {
+        return false;
+    }
+    if (Wire.requestFrom((uint8_t)TP_I2C_ADDR, (uint8_t)5) != 5) {
+        return false;
+    }
+    uint8_t touches = Wire.read() & 0x0F;
+    uint8_t xh = Wire.read();
+    uint8_t xl = Wire.read();
+    uint8_t yh = Wire.read();
+    uint8_t yl = Wire.read();
+
+    if (touches == 0 || touches > 2) {
+        return false;
+    }
+    *rawX = (uint16_t)(((xh & 0x0F) << 8) | xl);
+    *rawY = (uint16_t)(((yh & 0x0F) << 8) | yl);
+    return true;
+}
+#endif
+
 TFT_eSPI *TouchDriver::tftInstance = nullptr;
 uint16_t TouchDriver::calData[5] = {0, 0, 0, 0, 0};
 bool TouchDriver::hasCalData = false;
@@ -61,7 +108,19 @@ uint16_t TouchDriver::transfer16(uint8_t cmd) {
 void TouchDriver::init(TFT_eSPI *tft) {
     tftInstance = tft;
 
-#if defined(T_CLK_PIN) && defined(T_DIN_PIN) && defined(T_DO_PIN) && defined(T_CS_PIN)
+#if defined(BOARD_ES3C28P)
+#if (TP_RST >= 0)
+    pinMode(TP_RST, OUTPUT);
+    digitalWrite(TP_RST, LOW);
+    delay(10);
+    digitalWrite(TP_RST, HIGH);
+    delay(50);
+#endif
+#if (TP_INT >= 0)
+    pinMode(TP_INT, INPUT_PULLUP);
+#endif
+    Wire.begin(TP_I2C_SDA, TP_I2C_SCL, 400000);
+#elif defined(T_CLK_PIN) && defined(T_DIN_PIN) && defined(T_DO_PIN) && defined(T_CS_PIN)
     pinMode(T_CS_PIN, OUTPUT);
     digitalWrite(T_CS_PIN, HIGH);
     pinMode(T_CLK_PIN, OUTPUT);
@@ -84,7 +143,10 @@ void TouchDriver::init(TFT_eSPI *tft) {
 }
 
 bool TouchDriver::getTouchRaw(uint16_t *x, uint16_t *y) {
-#if defined(T_CLK_PIN) && defined(T_DIN_PIN) && defined(T_DO_PIN) && defined(T_CS_PIN)
+#if defined(BOARD_ES3C28P)
+    if (!x || !y) return false;
+    return ft6336ReadPoint(x, y);
+#elif defined(T_CLK_PIN) && defined(T_DIN_PIN) && defined(T_DO_PIN) && defined(T_CS_PIN)
     // Check IRQ pin if available
 #if defined(T_IRQ_PIN) && (T_IRQ_PIN >= 0)
     if (digitalRead(T_IRQ_PIN) == HIGH) {
@@ -144,7 +206,25 @@ bool TouchDriver::getTouch(uint16_t *x, uint16_t *y, uint16_t threshold) {
     uint16_t tx = 0, ty = 0;
     bool touched = false;
 
-#if defined(TARGET_T_DECK)
+#if defined(BOARD_ES3C28P)
+    uint16_t rx = 0, ry = 0;
+    if (ft6336ReadPoint(&rx, &ry)) {
+        // FT6336G reports native portrait coordinates (0..239, 0..319).
+        // Map according to active TFT_eSPI rotation (0..3).
+        uint8_t rot = tftInstance ? (tftInstance->getRotation() & 3) : 0;
+        switch (rot) {
+            case 1:  tx = ry;         ty = 239 - rx;   break;
+            case 2:  tx = 239 - rx;   ty = 319 - ry;   break;
+            case 3:  tx = 319 - ry;   ty = rx;         break;
+            default: tx = rx;         ty = ry;         break;
+        }
+        int16_t dispW = tftInstance ? tftInstance->width() : 240;
+        int16_t dispH = tftInstance ? tftInstance->height() : 320;
+        tx = (uint16_t)constrain((int32_t)tx, 0, dispW - 1);
+        ty = (uint16_t)constrain((int32_t)ty, 0, dispH - 1);
+        touched = true;
+    }
+#elif defined(TARGET_T_DECK)
     // T-Deck Plus uses factory-calibrated Goodix GT911 capacitive touch.
     // Fixed hardware coordinate mapping handles upright orientation.
     touched = ::getTouch(&tx, &ty);
@@ -257,7 +337,13 @@ static void drawCornerArrow(TFT_eSPI *tft, uint8_t corner, uint8_t size, uint32_
 }
 
 void TouchDriver::calibrateTouch(uint16_t *parameters, uint32_t color_fg, uint32_t color_bg, uint8_t size) {
-#if (defined(T_CLK_PIN) && defined(T_DIN_PIN) && defined(T_DO_PIN) && defined(T_CS_PIN)) || defined(TARGET_T_DECK)
+#if defined(BOARD_ES3C28P)
+    // Capacitive FT6336G is factory calibrated; nothing to calibrate.
+    (void)parameters;
+    (void)color_fg;
+    (void)color_bg;
+    (void)size;
+#elif (defined(T_CLK_PIN) && defined(T_DIN_PIN) && defined(T_DO_PIN) && defined(T_CS_PIN)) || defined(TARGET_T_DECK)
     if (!tftInstance) return;
 
     int16_t _width = tftInstance->width();
