@@ -1,5 +1,78 @@
 #include "AudioEngine.h"
 #include "../../FileSystem/FileSystem.h"
+#if defined(BOARD_ES3C28P)
+#include <Wire.h>
+#include <driver/i2s.h>
+#define TARGET_T_DECK 1
+#define ES3C28P_ES8311_ADDR 0x18
+#define ES3C28P_SPK_EN_PIN  1   // LOW = เปิดแอมป์ FM8002E, HIGH = ปิดแอมป์
+
+static bool s_es8311_ready = false;
+
+static void es8311Write(uint8_t reg, uint8_t val) {
+    Wire.beginTransmission(ES3C28P_ES8311_ADDR);
+    Wire.write(reg);
+    Wire.write(val);
+    Wire.endTransmission();
+}
+
+static void es8311EnsureInit() {
+    if (s_es8311_ready) return;
+    s_es8311_ready = true;
+    pinMode(ES3C28P_SPK_EN_PIN, OUTPUT);
+    digitalWrite(ES3C28P_SPK_EN_PIN, HIGH);
+    Wire.begin(16, 15, 400000);
+    es8311Write(0x00, 0x1F);
+    delay(20);
+    es8311Write(0x00, 0x00);
+    es8311Write(0x00, 0x80);
+    es8311Write(0x01, 0x3F);
+    es8311Write(0x02, 0x00);
+    es8311Write(0x03, 0x10);
+    es8311Write(0x04, 0x10);
+    es8311Write(0x05, 0x00);
+    es8311Write(0x06, 0x03);
+    es8311Write(0x07, 0x00);
+    es8311Write(0x08, 0xFF);
+    es8311Write(0x09, 0x0C);
+    es8311Write(0x0A, 0x0C);
+    es8311Write(0x0D, 0x01);
+    es8311Write(0x0E, 0x02);
+    es8311Write(0x12, 0x00);
+    es8311Write(0x13, 0x10);
+    es8311Write(0x14, 0x1A);
+    es8311Write(0x17, 0xC8);
+    es8311Write(0x1C, 0x6A);
+    es8311Write(0x32, 0xBF);
+    es8311Write(0x37, 0x08);
+}
+
+static inline esp_err_t es3c28p_i2s_write(i2s_port_t port, const void* src, size_t size, size_t* written, TickType_t ticks) {
+    es8311EnsureInit();
+    digitalWrite(ES3C28P_SPK_EN_PIN, LOW);
+    return i2s_write(port, src, size, written, ticks);
+}
+
+static inline esp_err_t es3c28p_i2s_zero(i2s_port_t port) {
+    pinMode(ES3C28P_SPK_EN_PIN, OUTPUT);
+    digitalWrite(ES3C28P_SPK_EN_PIN, HIGH);
+    return i2s_zero_dma_buffer(port);
+}
+
+static inline esp_err_t es3c28p_i2s_set_pin(i2s_port_t port, const i2s_pin_config_t* cfg) {
+    i2s_pin_config_t c = *cfg;
+    c.mck_io_num = 4;
+    c.bck_io_num = 5;
+    c.ws_io_num = 7;
+    c.data_out_num = 8;
+    c.data_in_num = 6;
+    return i2s_set_pin(port, &c);
+}
+
+#define i2s_write es3c28p_i2s_write
+#define i2s_zero_dma_buffer es3c28p_i2s_zero
+#define i2s_set_pin es3c28p_i2s_set_pin
+#endif
 
 #if defined(TARGET_T_DECK)
 #include <driver/i2s.h>
@@ -11,7 +84,7 @@
 #define TDECK_I2S_BCK    7
 #define TDECK_I2S_WS     5
 #define TDECK_I2S_DOUT   6
-#define TDECK_POWER_PIN  10
+#define TDECK_POWER_PIN  1
 
 #define AUDIO_CHUNK_SIZE    2048 // 2048 bytes per chunk read
 #define DMA_CHUNK_SAMPLES   (AUDIO_CHUNK_SIZE * 2) // 4096 samples (supports 8-bit mono duplicating up to 2x)
