@@ -3,7 +3,13 @@
 #include "../Board.h"
 #include "BoardConfig.h"
 #include <SD_MMC.h>
-#include "../../Touch/TouchDriver.h"
+class TouchDriver {
+public:
+    static void init(TFT_eSPI *tft);
+    static bool getTouch(uint16_t *x, uint16_t *y, uint16_t threshold = 600);
+    static bool getTouchRaw(uint16_t *x, uint16_t *y);
+};
+
 
 // Globally accessible TFT_eSPI driver instance
 TFT_eSPI tft = TFT_eSPI();
