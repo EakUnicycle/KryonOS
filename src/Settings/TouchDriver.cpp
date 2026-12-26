@@ -42,7 +42,6 @@ static bool ft6336ReadPoint(uint16_t *rawX, uint16_t *rawY) {
     Serial.printf("[FT6336G] n=%u raw=(%u, %u)\n", touches, *rawX, *rawY);
     return true;
 }
-
 #endif
 
 TFT_eSPI *TouchDriver::tftInstance = nullptr;
@@ -119,7 +118,6 @@ void TouchDriver::init(TFT_eSPI *tft) {
     Wire.begin(TP_I2C_SDA, TP_I2C_SCL, 400000);
     Wire.beginTransmission(TP_I2C_ADDR);
     Serial.printf("[FT6336G] I2C probe 0x%02X err=%u\n", TP_I2C_ADDR, Wire.endTransmission());
-
 #elif defined(T_CLK_PIN) && defined(T_DIN_PIN) && defined(T_DO_PIN) && defined(T_CS_PIN)
     pinMode(T_CS_PIN, OUTPUT);
     digitalWrite(T_CS_PIN, HIGH);
@@ -207,20 +205,28 @@ bool TouchDriver::getTouch(uint16_t *x, uint16_t *y, uint16_t threshold) {
     bool touched = false;
 
 #if defined(BOARD_ES3C28P)
-    // Capacitive FT6336G is factory calibrated; store valid dummy values so boot won't re-enter calibrator.
-    (void)color_fg;
-    (void)color_bg;
-    (void)size;
-    if (parameters) {
-        parameters[0] = 1;
-        parameters[1] = 240;
-        parameters[2] = 1;
-        parameters[3] = 320;
-        parameters[4] = 0;
-        setTouch(parameters);
+    uint16_t rx = 0, ry = 0;
+    if (ft6336ReadPoint(&rx, &ry)) {
+        // FT6336G reports native portrait coordinates (0..239, 0..319).
+        // Map according to active TFT_eSPI rotation (0..3).
+        uint8_t rot = tftInstance ? (tftInstance->getRotation() & 3) : 0;
+        switch (rot) {
+            case 1:  tx = ry;         ty = 239 - rx;   break;
+            case 2:  tx = 239 - rx;   ty = 319 - ry;   break;
+            case 3:  tx = 319 - ry;   ty = rx;         break;
+            default: tx = rx;         ty = ry;         break;
+        }
+        int16_t dispW = tftInstance ? tftInstance->width() : 240;
+        int16_t dispH = tftInstance ? tftInstance->height() : 320;
+        tx = (uint16_t)constrain((int32_t)tx, 0, dispW - 1);
+        ty = (uint16_t)constrain((int32_t)ty, 0, dispH - 1);
+        touched = true;
     }
-#elif (defined(T_CLK_PIN) && defined(T_DIN_PIN) && defined(T_DO_PIN) && defined(T_CS_PIN)) || defined(TARGET_T_DECK)
-
+#elif defined(TARGET_T_DECK)
+    // T-Deck Plus uses factory-calibrated Goodix GT911 capacitive touch.
+    // Fixed hardware coordinate mapping handles upright orientation.
+    touched = ::getTouch(&tx, &ty);
+#elif defined(T_CLK_PIN) && defined(T_DIN_PIN) && defined(T_DO_PIN) && defined(T_CS_PIN)
     uint16_t rawX = 0, rawY = 0;
     if (!getTouchRaw(&rawX, &rawY)) {
         s_cachedTouched = false;
@@ -330,11 +336,18 @@ static void drawCornerArrow(TFT_eSPI *tft, uint8_t corner, uint8_t size, uint32_
 
 void TouchDriver::calibrateTouch(uint16_t *parameters, uint32_t color_fg, uint32_t color_bg, uint8_t size) {
 #if defined(BOARD_ES3C28P)
-    // Capacitive FT6336G is factory calibrated; nothing to calibrate.
-    (void)parameters;
+    // Capacitive FT6336G is factory calibrated; store valid dummy values so boot won't re-enter calibrator.
     (void)color_fg;
     (void)color_bg;
     (void)size;
+    if (parameters) {
+        parameters[0] = 1;
+        parameters[1] = 240;
+        parameters[2] = 1;
+        parameters[3] = 320;
+        parameters[4] = 0;
+        setTouch(parameters);
+    }
 #elif (defined(T_CLK_PIN) && defined(T_DIN_PIN) && defined(T_DO_PIN) && defined(T_CS_PIN)) || defined(TARGET_T_DECK)
     if (!tftInstance) return;
 
