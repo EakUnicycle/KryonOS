@@ -2,7 +2,7 @@ name: Build KryonOS (ES3C28P)
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, es3c28p]
     paths:
       - 'src/**'
       - 'platformio.ini'
