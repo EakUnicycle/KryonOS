@@ -1,0 +1,38 @@
+name: Build KryonOS ES3C28P
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+
+      - name: Build firmware
+        env:
+          PIO_ENV: esp32-s3-devkitc-1-n16r8
+        run: pio run -e "$PIO_ENV"
+
+      - name: Collect firmware binaries
+        env:
+          PIO_ENV: esp32-s3-devkitc-1-n16r8
+        run: |
+          mkdir -p dist
+          cp ".pio/build/${PIO_ENV}/bootloader.bin" dist/bootloader-0x0000.bin
+          cp ".pio/build/${PIO_ENV}/partitions.bin" dist/partitions-0x8000.bin
+          cp ".pio/build/${PIO_ENV}/firmware.bin" dist/firmware-0x10000.bin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kryonos-es3c28p-bins
+          path: dist/
